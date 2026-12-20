@@ -49,6 +49,9 @@ impl PhotoFrame {
             Ok(dir) => (dir, None),
             Err(err) => (PathBuf::new(), Some(err)),
         };
+        if let Err(err) = cache::migrate(&images_dir) {
+            eprintln!("cache migrate: {err}");
+        }
         let (settings, missing_file, load_error) = match Settings::load() {
             Ok(Some(settings)) => (settings, false, None),
             Ok(None) => (Settings::default(), true, None),

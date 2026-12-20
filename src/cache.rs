@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
 
-use image::{DynamicImage, ImageDecoder, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
 
 use crate::settings::Settings;
 
@@ -19,12 +19,25 @@ pub fn image_path(dir: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{id}.jpg")))
 }
 
-/// Decode `bytes`, apply EXIF orientation, cover-crop to 1024×600, and write `{id}.jpg`.
+/// Decode `bytes`, apply EXIF orientation, fit to 1024×600, and write `{id}.jpg`.
 pub fn store_preview(dir: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
     let path = image_path(dir, id)?;
-    let cropped = cover_crop(decode_oriented(bytes)?);
+    let framed = fit_frame(decode_oriented(bytes)?);
     fs::create_dir_all(dir).map_err(|err| err.to_string())?;
-    cropped.save(&path).map_err(|err| err.to_string())
+    framed.save(&path).map_err(|err| err.to_string())
+}
+
+/// Marker for the current framing. Cached files from before it were cover-cropped.
+const FORMAT_MARKER: &str = ".format-fit-height";
+
+/// Drop cached frames made by an older framing so sync downloads and frames them again.
+/// A missing directory needs nothing.
+pub fn migrate(dir: &Path) -> Result<(), String> {
+    if !dir.is_dir() || dir.join(FORMAT_MARKER).is_file() {
+        return Ok(());
+    }
+    prune(dir, &HashSet::new())?;
+    fs::write(dir.join(FORMAT_MARKER), b"").map_err(|err| err.to_string())
 }
 
 /// Delete `{id}.jpg` files whose ids are not in `keep`.
@@ -64,13 +77,22 @@ fn decode_oriented(bytes: &[u8]) -> Result<DynamicImage, String> {
     Ok(image)
 }
 
-/// Scale so the frame is covered, then center-crop to 1024×600.
-fn cover_crop(image: DynamicImage) -> DynamicImage {
-    image.resize_to_fill(
-        FRAME_WIDTH,
-        FRAME_HEIGHT,
-        image::imageops::FilterType::Lanczos3,
-    )
+/// Make a 1024×600 frame from `image`.
+/// Images taller than the frame (portraits) fill the full height and are centered
+/// on black, so nothing is cropped. Wider images cover the frame and are center-cropped.
+fn fit_frame(image: DynamicImage) -> DynamicImage {
+    let filter = image::imageops::FilterType::Lanczos3;
+    let taller = u64::from(image.width()) * u64::from(FRAME_HEIGHT)
+        < u64::from(image.height()) * u64::from(FRAME_WIDTH);
+    if !taller {
+        return image.resize_to_fill(FRAME_WIDTH, FRAME_HEIGHT, filter);
+    }
+    let scaled = image.resize(FRAME_WIDTH, FRAME_HEIGHT, filter).to_rgb8();
+    let mut canvas = RgbImage::new(FRAME_WIDTH, FRAME_HEIGHT);
+    let x = (FRAME_WIDTH - scaled.width()) / 2;
+    let y = (FRAME_HEIGHT - scaled.height()) / 2;
+    image::imageops::replace(&mut canvas, &scaled, i64::from(x), i64::from(y));
+    DynamicImage::ImageRgb8(canvas)
 }
 
 fn check_id(id: &str) -> Result<(), String> {
@@ -107,15 +129,29 @@ mod tests {
     }
 
     #[test]
-    fn cover_crop_is_frame_size() {
+    fn fit_frame_is_frame_size() {
         for (width, height) in [(2000, 1000), (400, 2000), (1024, 600), (10, 10)] {
-            let cropped = cover_crop(DynamicImage::new_rgb8(width, height));
+            let framed = fit_frame(DynamicImage::new_rgb8(width, height));
             assert_eq!(
-                (cropped.width(), cropped.height()),
+                (framed.width(), framed.height()),
                 (FRAME_WIDTH, FRAME_HEIGHT),
                 "{width}x{height}"
             );
         }
+    }
+
+    #[test]
+    fn portrait_fills_height_with_black_sides() {
+        let white = RgbImage::from_pixel(300, 400, image::Rgb([255, 255, 255]));
+        let framed = fit_frame(DynamicImage::ImageRgb8(white)).to_rgb8();
+        // 300×400 scaled to height 600 is 450 wide, centered from x = 287.
+        assert_eq!(framed.get_pixel(0, 300).0, [0, 0, 0]);
+        assert_eq!(framed.get_pixel(FRAME_WIDTH - 1, 300).0, [0, 0, 0]);
+        assert_eq!(framed.get_pixel(FRAME_WIDTH / 2, 0).0, [255, 255, 255]);
+        assert_eq!(
+            framed.get_pixel(FRAME_WIDTH / 2, FRAME_HEIGHT - 1).0,
+            [255, 255, 255]
+        );
     }
 
     #[test]
@@ -133,6 +169,17 @@ mod tests {
         assert!(!dir.join("also-gone.jpg").exists());
         assert!(!dir.join("not a safe id.jpg").exists());
         assert!(dir.join("notes.txt").is_file());
+    }
+
+    #[test]
+    fn migrate_clears_old_frames_once() {
+        let dir = scratch("migrate");
+        fs::write(dir.join("old.jpg"), b"jpeg").unwrap();
+        migrate(&dir).unwrap();
+        assert!(!dir.join("old.jpg").exists());
+        fs::write(dir.join("new.jpg"), b"jpeg").unwrap();
+        migrate(&dir).unwrap();
+        assert!(dir.join("new.jpg").is_file());
     }
 
     #[test]
