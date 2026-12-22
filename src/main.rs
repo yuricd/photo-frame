@@ -5,6 +5,8 @@ mod settings_ui;
 mod slideshow;
 mod sync;
 mod update;
+mod wifi;
+mod wifi_ui;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -15,6 +17,7 @@ use settings::Settings;
 use settings_ui::{Draft, Field, Update};
 use slideshow::{Fade, Photo};
 use sync::Shared;
+use wifi_ui::WifiForm;
 
 struct PhotoFrame {
     shared: Arc<Mutex<Shared>>,
@@ -27,6 +30,8 @@ struct PhotoFrame {
     shift: bool,
     save_error: Option<String>,
     update: Arc<Mutex<Update>>,
+    wifi: wifi::Handle,
+    wifi_form: WifiForm,
     playlist: Vec<String>,
     index: usize,
     fade: Option<Fade>,
@@ -40,6 +45,7 @@ struct PhotoFrame {
 enum Screen {
     Slideshow,
     Settings,
+    Wifi,
 }
 
 impl PhotoFrame {
@@ -73,6 +79,13 @@ impl PhotoFrame {
                 images_dir.clone(),
             );
         }
+        let wifi = wifi::Handle {
+            ctx: ctx.clone(),
+            wifi: Arc::default(),
+            shared: Arc::clone(&shared),
+            wake: Arc::clone(&wake),
+        };
+        wifi.spawn_monitor();
         Self {
             shared,
             wake,
@@ -88,6 +101,8 @@ impl PhotoFrame {
             shift: false,
             save_error: load_error.or(dir_error),
             update: Arc::new(Mutex::new(Update::idle())),
+            wifi,
+            wifi_form: WifiForm::default(),
             playlist,
             index: 0,
             fade: None,
@@ -127,13 +142,13 @@ impl eframe::App for PhotoFrame {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let frame = egui::Frame::NONE.fill(egui::Color32::BLACK);
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            if self.screen == Screen::Slideshow {
-                self.slideshow_ui(ui);
-            } else {
-                self.settings_ui(ui);
-            }
-        });
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(ui, |ui| match self.screen {
+                Screen::Slideshow => self.slideshow_ui(ui),
+                Screen::Settings => self.settings_ui(ui),
+                Screen::Wifi => self.wifi_ui(ui),
+            });
         // Cage centers a pointer on the screen. Clear it after widgets so none of them restore it.
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
     }

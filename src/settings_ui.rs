@@ -40,11 +40,20 @@ pub(crate) enum Field {
     PollMinutes,
 }
 
-#[derive(Clone, Copy)]
-enum Key {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Key {
     Char(char),
     Backspace,
     Shift,
+    Symbols,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Layout {
+    Numeric,
+    Url,
+    Password,
+    Symbols,
 }
 
 enum Press {
@@ -52,6 +61,7 @@ enum Press {
     Save,
     Back,
     CheckUpdates,
+    Wifi,
     Key(Key),
 }
 
@@ -89,17 +99,30 @@ impl PhotoFrame {
             let update = lock(&self.update);
             (update.text.clone(), update.error, update.busy)
         };
+        let wifi_text = {
+            let wifi = lock(&self.wifi.wifi);
+            match (&wifi.ssid, wifi.online) {
+                (Some(ssid), true) => format!("{ssid} (connected)"),
+                (None, true) => "Connected".to_string(),
+                _ => "Not connected. Tap to choose a network".to_string(),
+            }
+        };
         let focus = self.focus;
         let shift = self.shift;
         let draft = self.draft.clone();
-        let numeric = matches!(focus, Field::SlideSeconds | Field::PollMinutes);
+        let layout = match focus {
+            Field::SlideSeconds | Field::PollMinutes => Layout::Numeric,
+            Field::Url | Field::ApiKey | Field::AlbumId => Layout::Url,
+        };
         let mut press = None;
 
         egui::Frame::NONE
             .inner_margin(12.0)
             .fill(egui::Color32::BLACK)
             .show(ui, |ui| {
-                ui.label(egui::RichText::new("Settings").size(28.0));
+                if field_row(ui, "Wi-Fi", &wifi_text, false, false) {
+                    press = Some(Press::Wifi);
+                }
                 for (field, label, value, password) in [
                     (Field::Url, "Immich URL", draft.immich_url.as_str(), false),
                     (Field::ApiKey, "API key", draft.api_key.as_str(), true),
@@ -124,39 +147,34 @@ impl PhotoFrame {
                 if let Some(err) = save_error.as_deref().or(poll_error.as_deref()) {
                     ui.colored_label(egui::Color32::from_rgb(220, 90, 90), err);
                 }
-                if ui
-                    .add_enabled(
-                        !update_busy,
-                        egui::Button::new("Check for updates").min_size(egui::vec2(0.0, 44.0)),
-                    )
-                    .clicked()
-                {
-                    press = Some(Press::CheckUpdates);
-                }
-                if update_error {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(220, 90, 90),
-                        update_text.as_deref().unwrap_or(" "),
-                    );
-                } else {
-                    ui.label(update_text.as_deref().unwrap_or(" "));
-                }
+                // One row, so the whole keyboard fits below it on a 600 px screen.
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_sized([140.0, 44.0], egui::Button::new("Save"))
-                        .clicked()
-                    {
-                        press = Some(Press::Save);
+                    for (label, action) in [("Save", Press::Save), ("Back", Press::Back)] {
+                        if ui
+                            .add_sized([120.0, 44.0], egui::Button::new(label))
+                            .clicked()
+                        {
+                            press = Some(action);
+                        }
                     }
                     if ui
-                        .add_sized([140.0, 44.0], egui::Button::new("Back"))
+                        .add_enabled(
+                            !update_busy,
+                            egui::Button::new("Check for updates").min_size(egui::vec2(0.0, 44.0)),
+                        )
                         .clicked()
                     {
-                        press = Some(Press::Back);
+                        press = Some(Press::CheckUpdates);
+                    }
+                    if let Some(text) = &update_text {
+                        let mut text = egui::RichText::new(text);
+                        if update_error {
+                            text = text.color(egui::Color32::from_rgb(220, 90, 90)).size(16.0);
+                        }
+                        ui.add(egui::Label::new(text).wrap());
                     }
                 });
-                ui.add_space(8.0);
-                if let Some(key) = key_grid(ui, numeric, shift) {
+                if let Some(key) = key_grid(ui, layout, shift) {
                     press = Some(Press::Key(key));
                 }
             });
@@ -176,6 +194,7 @@ impl PhotoFrame {
             }
             Press::Save => self.save_settings(),
             Press::CheckUpdates => self.start_update(ctx),
+            Press::Wifi => self.open_wifi(),
             Press::Back => {
                 self.save_error = None;
                 self.screen = Screen::Slideshow;
@@ -186,6 +205,8 @@ impl PhotoFrame {
                 self.focused_text().pop();
             }
             Press::Key(Key::Shift) => self.shift = !self.shift,
+            // Not on the layouts used here.
+            Press::Key(Key::Symbols) => {}
         }
     }
 
@@ -352,29 +373,10 @@ fn field_preview(value: &str, password: bool) -> String {
     format!("...{tail}")
 }
 
-fn key_grid(ui: &mut egui::Ui, numeric: bool, shift: bool) -> Option<Key> {
-    let rows = if numeric {
-        vec![
-            chars("123"),
-            chars("456"),
-            chars("789"),
-            vec![Key::Char('0'), Key::Backspace],
-        ]
-    } else {
-        vec![
-            chars("1234567890"),
-            chars("qwertyuiop"),
-            chars("asdfghjkl"),
-            chars("zxcvbnm-_"),
-            vec![
-                Key::Char(':'),
-                Key::Char('/'),
-                Key::Char('.'),
-                Key::Shift,
-                Key::Backspace,
-            ],
-        ]
-    };
+pub(crate) fn key_grid(ui: &mut egui::Ui, layout: Layout, shift: bool) -> Option<Key> {
+    let rows = key_rows(layout);
+    // The default padding would make keys taller than the height computed here.
+    ui.spacing_mut().button_padding.y = 2.0;
     let gap_y = ui.spacing().item_spacing.y;
     let height = ((ui.available_height() - gap_y * (rows.len().saturating_sub(1) as f32))
         / rows.len() as f32)
@@ -390,9 +392,12 @@ fn key_grid(ui: &mut egui::Ui, numeric: bool, shift: bool) -> Option<Key> {
                     Key::Char(ch) if shift && ch.is_ascii_alphabetic() => {
                         ch.to_ascii_uppercase().to_string()
                     }
+                    Key::Char(' ') => "Space".to_string(),
                     Key::Char(ch) => ch.to_string(),
                     Key::Backspace => "Del".to_string(),
                     Key::Shift => "Aa".to_string(),
+                    Key::Symbols if layout == Layout::Symbols => "abc".to_string(),
+                    Key::Symbols => "#+=".to_string(),
                 };
                 if ui
                     .add_sized(
@@ -414,6 +419,50 @@ fn key_grid(ui: &mut egui::Ui, numeric: bool, shift: bool) -> Option<Key> {
     pressed
 }
 
+fn key_rows(layout: Layout) -> Vec<Vec<Key>> {
+    match layout {
+        Layout::Numeric => vec![
+            chars("123"),
+            chars("456"),
+            chars("789"),
+            vec![Key::Char('0'), Key::Backspace],
+        ],
+        Layout::Url => vec![
+            chars("1234567890"),
+            chars("qwertyuiop"),
+            chars("asdfghjkl"),
+            chars("zxcvbnm-_"),
+            vec![
+                Key::Char(':'),
+                Key::Char('/'),
+                Key::Char('.'),
+                Key::Shift,
+                Key::Backspace,
+            ],
+        ],
+        Layout::Password => vec![
+            chars("1234567890"),
+            chars("qwertyuiop"),
+            chars("asdfghjkl"),
+            chars("zxcvbnm"),
+            vec![Key::Shift, Key::Symbols, Key::Char(' '), Key::Backspace],
+        ],
+        Layout::Symbols => vec![
+            chars("1234567890"),
+            chars("!@#$%^&*()"),
+            chars("-_=+[]{}\\|"),
+            chars(";:'\",.<>/?"),
+            vec![
+                Key::Char('`'),
+                Key::Char('~'),
+                Key::Symbols,
+                Key::Char(' '),
+                Key::Backspace,
+            ],
+        ],
+    }
+}
+
 fn chars(text: &str) -> Vec<Key> {
     text.chars().map(Key::Char).collect()
 }
@@ -421,6 +470,19 @@ fn chars(text: &str) -> Vec<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_keyboard_types_all_printable_ascii() {
+        let keys: Vec<Key> = [Layout::Password, Layout::Symbols]
+            .into_iter()
+            .flat_map(key_rows)
+            .flatten()
+            .collect();
+        // Uppercase comes from Shift.
+        for ch in (' '..='~').filter(|ch| !ch.is_ascii_uppercase()) {
+            assert!(keys.contains(&Key::Char(ch)), "{ch:?}");
+        }
+    }
 
     #[test]
     fn keyboard_chars_match_the_field() {

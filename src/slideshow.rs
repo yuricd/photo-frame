@@ -264,6 +264,21 @@ impl PhotoFrame {
                 egui::Color32::WHITE,
             );
         }
+        if lock(&self.wifi.wifi).offline {
+            let text = ui.painter().layout_no_wrap(
+                "No WiFi".to_string(),
+                egui::FontId::proportional(18.0),
+                egui::Color32::WHITE,
+            );
+            let area = egui::Align2::CENTER_BOTTOM
+                .anchor_size(screen.center_bottom() - egui::vec2(0.0, 20.0), text.size());
+            ui.painter().rect_filled(
+                area.expand2(egui::vec2(12.0, 6.0)),
+                6.0,
+                egui::Color32::from_black_alpha(170),
+            );
+            ui.painter().galley(area.min, text, egui::Color32::WHITE);
+        }
     }
 }
 
