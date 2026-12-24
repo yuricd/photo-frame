@@ -1,5 +1,6 @@
 mod cache;
 mod immich;
+mod power;
 mod settings;
 mod settings_ui;
 mod slideshow;
@@ -13,6 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
 use eframe::egui;
+use power::Power;
 use settings::Settings;
 use settings_ui::{Draft, Field, Update};
 use slideshow::{Fade, Photo};
@@ -30,6 +32,7 @@ struct PhotoFrame {
     shift: bool,
     save_error: Option<String>,
     update: Arc<Mutex<Update>>,
+    power: Arc<Mutex<Power>>,
     wifi: wifi::Handle,
     wifi_form: WifiForm,
     playlist: Vec<String>,
@@ -46,6 +49,7 @@ enum Screen {
     Slideshow,
     Settings,
     Wifi,
+    Power,
 }
 
 impl PhotoFrame {
@@ -101,6 +105,7 @@ impl PhotoFrame {
             shift: false,
             save_error: load_error.or(dir_error),
             update: Arc::new(Mutex::new(Update::idle())),
+            power: Arc::default(),
             wifi,
             wifi_form: WifiForm::default(),
             playlist,
@@ -148,6 +153,7 @@ impl eframe::App for PhotoFrame {
                 Screen::Slideshow => self.slideshow_ui(ui),
                 Screen::Settings => self.settings_ui(ui),
                 Screen::Wifi => self.wifi_ui(ui),
+                Screen::Power => self.power_ui(ui),
             });
         // Cage centers a pointer on the screen. Clear it after widgets so none of them restore it.
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);

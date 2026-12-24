@@ -62,6 +62,7 @@ enum Press {
     Back,
     CheckUpdates,
     Wifi,
+    Power,
     Key(Key),
 }
 
@@ -163,6 +164,12 @@ impl PhotoFrame {
                     {
                         press = Some(Press::CheckUpdates);
                     }
+                    if ui
+                        .add_sized([120.0, 44.0], egui::Button::new("Shut down"))
+                        .clicked()
+                    {
+                        press = Some(Press::Power);
+                    }
                     ui.label(concat!("v", env!("CARGO_PKG_VERSION")));
                     // Beside the buttons and cut to one line, so it never moves the keyboard.
                     let message = save_error
@@ -199,6 +206,7 @@ impl PhotoFrame {
             Press::Save => self.save_settings(),
             Press::CheckUpdates => self.start_update(ctx),
             Press::Wifi => self.open_wifi(),
+            Press::Power => self.open_power(),
             Press::Back => {
                 self.save_error = None;
                 self.screen = Screen::Slideshow;
