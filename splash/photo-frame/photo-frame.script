@@ -1,0 +1,67 @@
+# Boot and shutdown splash. src/splash.rs draws the same scene when the app starts:
+# keep the numbers in both files equal.
+
+DOTS = 5;
+SPACING = 52;
+SWING = 14;
+# The app fills the rest of the bar.
+BOOT_SHARE = 0.8;
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+center_x = Window.GetX() + Window.GetWidth() / 2;
+dots_y = Window.GetY() + Window.GetHeight() * 0.45;
+bar_y = Window.GetY() + Window.GetHeight() * 0.62;
+
+for (i = 0; i < DOTS; i++) {
+  dot[i].image = Image("dot" + i + ".png");
+  dot[i].sprite = Sprite(dot[i].image);
+  dot[i].sprite.SetX(center_x + (i - (DOTS - 1) / 2) * SPACING - dot[i].image.GetWidth() / 2);
+  dot[i].sprite.SetOpacity(0);
+}
+
+mode = Plymouth.GetMode();
+has_bar = mode != "shutdown" && mode != "reboot";
+if (has_bar) {
+  track.image = Image("track.png");
+  bar_x = center_x - track.image.GetWidth() / 2;
+  track.sprite = Sprite(track.image);
+  track.sprite.SetPosition(bar_x, bar_y, 0);
+  fill.image = Image("fill.png");
+  fill.sprite = Sprite();
+  fill.sprite.SetPosition(bar_x, bar_y, 1);
+}
+
+time = 0;
+target = 0;
+shown = 0;
+fill_width = 0;
+
+# Called 50 times a second.
+fun refresh() {
+  global.time += 0.02;
+  intro = Math.Min(time / 0.4, 1);
+  for (i = 0; i < DOTS; i++) {
+    wave = Math.Sin(time * 4 - i * 0.7);
+    dot[i].sprite.SetY(dots_y - wave * SWING - dot[i].image.GetHeight() / 2);
+    dot[i].sprite.SetOpacity(intro * (0.7 + 0.3 * wave));
+  }
+  if (has_bar) {
+    track.sprite.SetOpacity(intro);
+    # Glide to the target, because boot progress arrives in jumps.
+    global.shown += (target - shown) * 0.05;
+    width = Math.Int(shown * fill.image.GetWidth());
+    if (width > fill_width) {
+      global.fill_width = width;
+      fill.sprite.SetImage(fill.image.Crop(0, 0, width, fill.image.GetHeight()));
+    }
+  }
+}
+Plymouth.SetRefreshFunction(refresh);
+
+# Plymouth estimates progress from how long the previous boot took.
+fun boot_progress(duration, progress) {
+  global.target = Math.Min(progress, 1) * BOOT_SHARE;
+}
+Plymouth.SetBootProgressFunction(boot_progress);

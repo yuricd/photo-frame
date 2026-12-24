@@ -4,6 +4,7 @@ mod power;
 mod settings;
 mod settings_ui;
 mod slideshow;
+mod splash;
 mod sync;
 mod update;
 mod wifi;
@@ -18,6 +19,7 @@ use power::Power;
 use settings::Settings;
 use settings_ui::{Draft, Field, Update};
 use slideshow::{Fade, Photo};
+use splash::Splash;
 use sync::Shared;
 use wifi_ui::WifiForm;
 
@@ -27,6 +29,7 @@ struct PhotoFrame {
     images_dir: PathBuf,
     settings: Settings,
     screen: Screen,
+    splash: Option<Splash>,
     draft: Draft,
     focus: Field,
     shift: bool,
@@ -101,6 +104,7 @@ impl PhotoFrame {
             } else {
                 Screen::Slideshow
             },
+            splash: Splash::new(ctx),
             focus: Field::Url,
             shift: false,
             save_error: load_error.or(dir_error),
@@ -155,6 +159,13 @@ impl eframe::App for PhotoFrame {
                 Screen::Wifi => self.wifi_ui(ui),
                 Screen::Power => self.power_ui(ui),
             });
+        if let Some(splash) = &mut self.splash
+            && !splash.paint(ui.ctx())
+        {
+            self.splash = None;
+            // The first photo gets its full time.
+            self.slide_started = Some(Instant::now());
+        }
         // Cage centers a pointer on the screen. Clear it after widgets so none of them restore it.
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
     }

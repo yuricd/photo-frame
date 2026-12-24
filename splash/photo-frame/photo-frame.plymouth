@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Photo Frame
+Description=A wave of glowing dots above a progress bar
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/photo-frame
+ScriptFile=/usr/share/plymouth/themes/photo-frame/photo-frame.script
