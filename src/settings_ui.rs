@@ -144,9 +144,6 @@ impl PhotoFrame {
                         press = Some(Press::Focus(field));
                     }
                 }
-                if let Some(err) = save_error.as_deref().or(poll_error.as_deref()) {
-                    ui.colored_label(egui::Color32::from_rgb(220, 90, 90), err);
-                }
                 // One row, so the whole keyboard fits below it on a 600 px screen.
                 ui.horizontal(|ui| {
                     for (label, action) in [("Save", Press::Save), ("Back", Press::Back)] {
@@ -166,12 +163,19 @@ impl PhotoFrame {
                     {
                         press = Some(Press::CheckUpdates);
                     }
-                    if let Some(text) = &update_text {
-                        let mut text = egui::RichText::new(text);
-                        if update_error {
-                            text = text.color(egui::Color32::from_rgb(220, 90, 90)).size(16.0);
+                    ui.label(concat!("v", env!("CARGO_PKG_VERSION")));
+                    // Beside the buttons and cut to one line, so it never moves the keyboard.
+                    let message = save_error
+                        .as_deref()
+                        .map(|text| (text, true))
+                        .or(update_text.as_deref().map(|text| (text, update_error)))
+                        .or(poll_error.as_deref().map(|text| (text, true)));
+                    if let Some((text, error)) = message {
+                        let mut text = egui::RichText::new(one_line(text)).size(16.0);
+                        if error {
+                            text = text.color(egui::Color32::from_rgb(220, 90, 90));
                         }
-                        ui.add(egui::Label::new(text).wrap());
+                        ui.add(egui::Label::new(text).truncate());
                     }
                 });
                 if let Some(key) = key_grid(ui, layout, shift) {
@@ -419,6 +423,10 @@ pub(crate) fn key_grid(ui: &mut egui::Ui, layout: Layout, shift: bool) -> Option
     pressed
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn key_rows(layout: Layout) -> Vec<Vec<Key>> {
     match layout {
         Layout::Numeric => vec![
@@ -470,6 +478,14 @@ fn chars(text: &str) -> Vec<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_stay_on_one_line() {
+        assert_eq!(
+            one_line("list album:\n  io: failed\n"),
+            "list album: io: failed"
+        );
+    }
 
     #[test]
     fn password_keyboard_types_all_printable_ascii() {
