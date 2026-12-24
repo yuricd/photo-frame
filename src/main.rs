@@ -4,7 +4,6 @@ mod power;
 mod settings;
 mod settings_ui;
 mod slideshow;
-mod splash;
 mod sync;
 mod update;
 mod wifi;
@@ -12,16 +11,17 @@ mod wifi_ui;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use power::Power;
 use settings::Settings;
 use settings_ui::{Draft, Field, Update};
 use slideshow::{Fade, Photo};
-use splash::Splash;
 use sync::Shared;
 use wifi_ui::WifiForm;
+
+const FADE_IN: Duration = Duration::from_millis(700);
 
 struct PhotoFrame {
     shared: Arc<Mutex<Shared>>,
@@ -29,7 +29,7 @@ struct PhotoFrame {
     images_dir: PathBuf,
     settings: Settings,
     screen: Screen,
-    splash: Option<Splash>,
+    first_frame: Option<Instant>,
     draft: Draft,
     focus: Field,
     shift: bool,
@@ -104,7 +104,7 @@ impl PhotoFrame {
             } else {
                 Screen::Slideshow
             },
-            splash: Splash::new(ctx),
+            first_frame: None,
             focus: Field::Url,
             shift: false,
             save_error: load_error.or(dir_error),
@@ -159,12 +159,13 @@ impl eframe::App for PhotoFrame {
                 Screen::Wifi => self.wifi_ui(ui),
                 Screen::Power => self.power_ui(ui),
             });
-        if let Some(splash) = &mut self.splash
-            && !splash.paint(ui.ctx())
-        {
-            self.splash = None;
-            // The first photo gets its full time.
-            self.slide_started = Some(Instant::now());
+        // Fade in from black, so the app does not pop up after the boot splash.
+        let shown = self.first_frame.get_or_insert_with(Instant::now).elapsed();
+        if shown < FADE_IN {
+            let cover = 1.0 - shown.as_secs_f32() / FADE_IN.as_secs_f32();
+            let black = egui::Color32::from_black_alpha((cover * 255.0) as u8);
+            ui.painter().rect_filled(ui.max_rect(), 0.0, black);
+            ui.ctx().request_repaint();
         }
         // Cage centers a pointer on the screen. Clear it after widgets so none of them restore it.
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);

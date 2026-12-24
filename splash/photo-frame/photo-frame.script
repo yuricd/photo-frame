@@ -1,11 +1,8 @@
-# Boot and shutdown splash. src/splash.rs draws the same scene when the app starts:
-# keep the numbers in both files equal.
+# Boot and shutdown splash.
 
 DOTS = 5;
 SPACING = 52;
 SWING = 14;
-# The app fills the rest of the bar.
-BOOT_SHARE = 0.8;
 
 Window.SetBackgroundTopColor(0, 0, 0);
 Window.SetBackgroundBottomColor(0, 0, 0);
@@ -62,6 +59,6 @@ Plymouth.SetRefreshFunction(refresh);
 
 # Plymouth estimates progress from how long the previous boot took.
 fun boot_progress(duration, progress) {
-  global.target = Math.Min(progress, 1) * BOOT_SHARE;
+  global.target = Math.Min(progress, 1);
 }
 Plymouth.SetBootProgressFunction(boot_progress);
